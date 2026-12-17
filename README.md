@@ -1,4 +1,191 @@
-# TKG Agentic Playtesting: ReAct baseline
+# Temporal Graph Memory for Agentic Playtesting
+
+This repository holds the code, configurations and run summaries for the paper. An exploration agent
+that uses no LLM plays a cooking game (Overcooked Plus from [SAGE](https://github.com/BlueLinkX/SAGE)) and
+records every executed action in a temporal knowledge graph (TKG). A memory check hands control to an LLM
+only when a situation is new or its outcome is rare. We compare this TKG Agent with a ReAct baseline, an
+always-on hybrid and two random baselines on bug discovery and LLM cost.
+
+Paper: [link to be added]
+
+## Architecture
+
+Each step goes game → translator → memory check. If the outcome was as expected, the exploration agent
+picks the next action, with no LLM call. If the situation is new or rare, the LLM investigates. Every action
+then goes through the Action reader, which turns it into button presses. A hidden oracle logs the game's
+bug predicates, and agents never see it.
+
+```mermaid
+flowchart LR
+    G["Game<br/>(Overcooked Plus)"] --> T["Game translator<br/>env_adapter.py"]
+    T --> M{"Memory check<br/>memory/trigger.py<br/>(against the TKG)"}
+    M -->|"as expected"| E["Exploration agent<br/>(no LLM)<br/>cheap_policy.py"]
+    M -->|"new or rare"| L["LLM investigates<br/>(ReAct turn + MEMORY block)"]
+    E --> A["Action reader<br/>action_reader.py"]
+    L --> A
+    A -->|"button presses 0-4"| G
+    G -.->|"bug ids (hidden)"| O[("Oracle log<br/>steps.jsonl")]
+```
+
+After each executed intent, the memory check compares the transition with the TKG. Only then is the
+transition added to the graph (`memory/tkg.py`). The keys contain no coordinates (`memory/abstraction.py`).
+A bug report from the LLM can start a reproduction attempt (`repro.py`).
+
+## Paper concept → code
+
+| Concept | Module / class |
+|---|---|
+| Game translator | [`react_baseline/env_adapter.py`](react_baseline/env_adapter.py) (`EnvAdapter`, `render_text`, `visible_state`) |
+| Action reader | [`react_baseline/action_reader.py`](react_baseline/action_reader.py) (`ActionReader`) |
+| Exploration agent | [`react_baseline/cheap_policy.py`](react_baseline/cheap_policy.py) (`CheapPolicy`, `CheapAgent`) |
+| Temporal knowledge graph | [`memory/tkg.py`](memory/tkg.py) (`TKG`, `Expectation`) |
+| Coordinate-free situation keys | [`memory/abstraction.py`](memory/abstraction.py) (`ctx0`, `ctx1`, coarse keys) |
+| Memory-check trigger and variants | [`memory/trigger.py`](memory/trigger.py) (`TKGTrigger`, `make_trigger`) |
+| Reference graph | [`memory/reference.py`](memory/reference.py), [`configs/reference_rules.yaml`](configs/reference_rules.yaml) |
+| TKG Agent | [`react_baseline/tkg_agent.py`](react_baseline/tkg_agent.py) (`TKGAgent`) |
+| Reproduction | [`react_baseline/repro.py`](react_baseline/repro.py) (`ReproController`) |
+| Normal-play bug exclusion | [`react_baseline/normal_play.py`](react_baseline/normal_play.py), [`configs/normal_play_bugs.yaml`](configs/normal_play_bugs.yaml) |
+| Offline trigger study | [`react_baseline/trigger_eval.py`](react_baseline/trigger_eval.py) |
+| Budgets and spend ledger | [`react_baseline/spend.py`](react_baseline/spend.py) (`Ledger`), [`configs/budget.yaml`](configs/budget.yaml), [`spend/ledger.jsonl`](spend/ledger.jsonl) |
+| ReAct Baseline | [`react_baseline/agents.py`](react_baseline/agents.py) (`ReActAgent`) |
+
+## Agents → CLI
+
+All agents run through `python -m react_baseline.run`. The paid arms run through `python -m react_baseline.grid`
+with their grid file. The grid passes the frozen settings as flags.
+
+| Paper agent | CLI | Final config |
+|---|---|---|
+| ReAct Baseline | `--agent react --model-profile haiku-5.5` | [`configs/grids/final_react.yaml`](configs/grids/final_react.yaml) |
+| Always-on Hybrid | `--agent tkg --model-profile haiku-5.5 --trigger every_n --trigger-n 1 --max-consecutive-llm 0` | [`configs/grids/final_alwayson.yaml`](configs/grids/final_alwayson.yaml) |
+| TKG Agent | `--agent tkg --model-profile haiku-5.5` (defaults: `--trigger tkg1 --tau 0.15 --min-support 3 --warmup-steps 0 --investigate-k 1 --max-consecutive-llm 6`) | [`configs/grids/final_tkg.yaml`](configs/grids/final_tkg.yaml) |
+| Exploration Agent | `--agent explorer` (alias of `--agent cheap`; logs keep the id `cheap`) | free runs below |
+| Random moves | `--agent random` | free runs below |
+| Random intents | `--agent random-intent` | free runs below |
+
+Paid runs also need `--allow-paid` and `--max-usd`; see [Paid runs: budget and guardrails](#paid-runs-budget-and-guardrails).
+
+## Reproducing the paper
+
+All results use seeds 0–2 on three tasks (`V2_task_01_tomato`, `V2_task_07_tomato_steak`,
+`V2_task_11_tomato_lettuce_onion`), 1,000 env steps per run. The commands below are PowerShell, run from the
+repo root, as in [`RUN_COMMANDS.txt`](RUN_COMMANDS.txt). On Linux/macOS use `.venv/bin/python` and forward slashes.
+
+**1. Setup.** Follow [Setup](#setup): clone SAGE at the pinned commit, create the Python 3.10 venv and run the
+tests (offline, no LLM calls).
+
+**2. Free runs (no LLM).** The exploration agent and the two random baselines. Each run takes seconds. These
+are the commands recorded in the `config.json` of each run in `runs/grids/final_free/`. Repeat them for the
+other two tasks.
+
+```powershell
+.venv\Scripts\python.exe -m react_baseline.run --agent cheap --task V2_task_01_tomato --seeds 0,1,2 --max-env-steps 1000 --out-dir runs\grids\final_free
+.venv\Scripts\python.exe -m react_baseline.run --agent random --task V2_task_01_tomato --seeds 0,1,2 --max-env-steps 1000 --out-dir runs\grids\final_free
+.venv\Scripts\python.exe -m react_baseline.run --agent random-intent --task V2_task_01_tomato --seeds 0,1,2 --max-env-steps 1000 --out-dir runs\grids\final_free
+```
+
+**3. Paid grids (Claude Haiku 5.5).** Each grid has 9 runs (3 tasks × seeds 0–2) with reproduction on (50-step
+attempts). Each grid refuses to run unless the code matches its freezes in `configs/frozen/`. Always dry-run
+first:
+
+```powershell
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_tkg.yaml --dry-run
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_react.yaml --dry-run
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_alwayson.yaml --dry-run
+```
+
+| Grid | Arm | Cap per run | Spent for 9 runs (ledger) |
+|---|---|---|---|
+| `final_tkg.yaml` | TKG Agent | $0.40 | ≈ $1.04 |
+| `final_react.yaml` | ReAct Baseline | $1.00 | ≈ $4.13 |
+| `final_alwayson.yaml` | Always-on Hybrid | $1.00 | ≈ $4.21 |
+
+```powershell
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_tkg.yaml --only tkg/haiku-5.5 --allow-paid
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_react.yaml --only react/haiku-5.5 --allow-paid
+.venv\Scripts\python.exe -m react_baseline.grid configs\grids\final_alwayson.yaml --allow-paid
+```
+
+The grids can be resumed: run the same command again and finished runs are skipped. Adjusted metrics (with
+normal-play bugs removed) and bundles:
+
+```powershell
+.venv\Scripts\python.exe -m react_baseline.rescore runs\grids\final_tkg
+.venv\Scripts\python.exe -m react_baseline.bundle --grid configs\grids\final_tkg.yaml -o final_tkg.zip
+```
+
+> **Fresh clones.** Git tracks only each run's `summary.json`. A combination counts as done only when its
+> `config.json` is present too, so in a fresh clone the dry run shows every final combination as `stale`.
+> Running a grid with `--allow-paid` there would redo the runs, at the cost above.
+
+**4. Offline trigger study** (no LLM; about 30 s). It replays every trigger variant on exploration-agent
+trajectories and writes `runs\trigger_eval\<timestamp>\trigger_eval.md`:
+
+```powershell
+.venv\Scripts\python.exe -m react_baseline.trigger_eval --grid-tasks --seeds 0,1,2 --steps 1000
+.venv\Scripts\python.exe -m memory.reference --coverage runs\trigger_eval\20261027-005617\runs
+```
+
+The second command reports how much of those trajectories the reference graph (game manual) covers.
+
+**Seeds 3–4 were attempted and dropped.** On 2026-11-21 Claude Haiku 5.5 refused the unchanged harness prompt
+on nearly every call, so all arms stay at seeds 0–2. The 18 paid runs stay in the spend ledger. See
+[EXPERIMENT_LOG.md](EXPERIMENT_LOG.md) ("Seeds 3–4 attempted and dropped").
+
+## Repository layout
+
+```
+react_baseline/        the harness and agents
+  env_adapter.py       game translator: make_env, render_text, visible_state, EnvAdapter.step -> (agent-visible, hidden oracle)
+  action_reader.py     Action reader: intent parser + executor (BFS paths, stop rules), valid_intents
+  agents.py            ReActAgent (ReAct Baseline; intent | primitive), RandomAgent, RandomIntentAgent, parsers
+  cheap_policy.py      Exploration Agent (no LLM): CheapPolicy, CheapAgent (CLI cheap / explorer)
+  tkg_agent.py         TKG Agent (and the Always-on Hybrid via --trigger every_n)
+  repro.py             agent-driven reproduction protocol
+  runner.py            budgeted loop through the Action reader, auto-reset, all log files, attribution
+  prompts.py           system prompt + per-turn template
+  llm.py               model registry + Ollama / OpenAI-compatible / Anthropic / Mock backends
+  transitions.py       VisibleTransition (one per executed intent -> transitions.jsonl)
+  run.py               CLI for single runs
+  grid.py              resumable experiment grids (configs/grids/)
+  frozen.py            frozen-code identity check (configs/frozen/)
+  spend.py             budget and spend ledger for paid runs
+  trigger_eval.py      offline trigger study (shadow mode); trigger_metrics.py scores it
+  normal_play.py       correct-play variants -> normal-play bug sets
+  solutions.py         scripted correct play (configs/solutions/)
+  rescore.py           adjusted metrics (normal-play ids removed) -> summary_rescored.json
+  taxonomy.py          draft bug-taxonomy counts (reporting only)
+  pilot_check.py       pass/fail gate for a short pilot run
+  bundle.py            zip run dirs + ledger + git state for analysis
+  tests/               pytest (offline)
+memory/                the TKG memory (plain Python, no graph database)
+  abstraction.py       coordinate-free situation keys (ctx0, ctx1, coarse, outcome)
+  tkg.py               temporal knowledge graph + tkg.json export
+  trigger.py           memory-check trigger and its variants
+  reference.py         reference graph (game-manual rules) + coverage report
+configs/
+  models.yaml          model profiles
+  budget.yaml          project spend cap
+  grids/               experiment grids (final_tkg, final_react, final_alwayson; baseline_v2* = earlier)
+  frozen/              frozen code identities (baseline_v2_2, tkg_v1, tkg_v1_alwayson; older ones kept as records)
+  reference_rules.yaml game-manual rules for the reference graph
+  normal_play_bugs.yaml   oracle ids that fire during correct play
+  solutions/           scripted correct-play intents per task
+  bug_taxonomy_draft.csv  draft classification of all SAGE bug ids (status=proposed)
+runs/                  run outputs; git tracks only summary.json (and trigger_eval reports)
+  grids/final_*/       the paper's runs (final_tkg, final_react, final_alwayson, final_free)
+  trigger_eval/        offline trigger study reports
+spend/
+  ledger.jsonl         append-only record of every paid run (tracked in git)
+external/SAGE/         the game, cloned separately (not in git; no license)
+EXPERIMENT_LOG.md      dated log of every decision and run
+RUN_COMMANDS.txt       copy-paste commands (PowerShell)
+```
+
+---
+
+# Detailed harness documentation
 
 The baseline arm of a study that compares LLM-agent exploration with algorithmic baselines
 for game bug discovery. The game is **Overcooked Plus** from
@@ -21,25 +208,11 @@ for game bug discovery. The game is **Overcooked Plus** from
 - a **model registry** (`configs/models.yaml`): swapping a local or self-hosted model is one
   YAML entry.
 
-```
-react_baseline/
-  env_adapter.py   make_env, render_text, visible_state, EnvAdapter.step -> (agent-visible, hidden oracle)
-  action_reader.py intent parser + executor (BFS paths, stop rules), valid_intents
-  transitions.py   VisibleTransition (one per executed intent -> transitions.jsonl)
-  prompts.py       system prompt + per-turn template (primitive and intent action sections)
-  llm.py           model registry + Ollama / OpenAI-compatible / Anthropic / Mock backends
-  agents.py        ReActAgent (intent | primitive), RandomAgent, RandomIntentAgent, parsers
-  runner.py        budgeted loop through the Action reader, auto-reset, all log files, attribution
-  taxonomy.py      draft bug-taxonomy counts for summary.json (reporting only)
-  run.py           CLI
-  pilot_check.py   pass/fail gate for a short pilot run
-  tests/           pytest (offline)
-configs/
-  models.yaml              model profiles
-  bug_taxonomy_draft.csv   draft classification of all SAGE bug IDs (status=proposed)
-```
+The full file tree is under [Repository layout](#repository-layout) above.
 
 ## Setup
+
+SAGE has no license, so it is not included in this repository; clone it separately as in step 1 below.
 
 You need **Python 3.10 with tkinter**. The env's `debug_manager.py` runs `import tkinter`
 even in headless mode. If tkinter is missing, `react_baseline` fails at import with a message
@@ -396,8 +569,9 @@ warning and `taxonomy_warnings` records it. The CSV's classifications are not ed
 
 ## Paid runs: budget and guardrails
 
-- **Project budget** `configs/budget.yaml`: `project_cap_usd: 20.00`, `safety_margin_usd: 1.00`.
-  A paid run starts only if finalized spend + open reservations + its `--max-usd` ≤ $19.00.
+- **Project budget** `configs/budget.yaml`: `project_cap_usd: 25.00` (20.00 until 2026-11-21),
+  `safety_margin_usd: 1.00`. A paid run starts only if finalized spend + open reservations + its
+  `--max-usd` ≤ $24.00.
 - **Ledger** `spend/ledger.jsonl` (tracked in git, append-only): a `reservation` record at run
   start and a `final` record (actual `usd_cost`, tokens, status) at run end, including after
   Ctrl-C or a crash. A reservation without a final record (killed process) counts at its full
