@@ -1,5 +1,7 @@
 """In-memory temporal knowledge graph of executed intents, with a JSON export.
 
+Paper: the temporal knowledge graph (TKG) used by the TKG Agent's memory check.
+
 Transition-centric schema:
 
     (Transition) -NEXT-> (Transition)              consecutive transitions within one episode
@@ -31,6 +33,7 @@ SCHEMA = {
 
 
 def state_id(state: dict) -> str:
+    """Stable id of a visible state (hash of everything except the step counter and last event)."""
     core = {k: v for k, v in state.items() if k not in ("episode_step", "last_event")}
     return "s:" + hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -47,6 +50,8 @@ def state_entities(state: dict) -> list[str]:
 
 
 class Expectation:
+    """An Expectation node: outcome -> count table for one abstraction key at one level
+    (ctx1, ctx0, coarse, or a reference rule)."""
     def __init__(self, level: str, key: str, source: str = "observed", extra: dict | None = None):
         self.level, self.key = level, key
         self.outcomes: Counter = Counter()   # reference expectations count verdicts: match / mismatch
@@ -63,10 +68,12 @@ class Expectation:
         return sum(self.outcomes.values())
 
     def distribution(self) -> dict[str, float]:
+        """Outcome -> share of observations ({} when there are none)."""
         n = self.support
         return {o: c / n for o, c in self.outcomes.items()} if n else {}
 
     def to_node(self) -> dict:
+        """JSON node for ``tkg.json``."""
         return {"id": self.id, "type": "Expectation", "level": self.level, "key": self.key,
                 "outcomes": dict(sorted(self.outcomes.items())), "support": self.support,
                 "first_seen_step": self.first_seen_step, "last_seen_step": self.last_seen_step,
@@ -74,6 +81,8 @@ class Expectation:
 
 
 class TKG:
+    """The temporal knowledge graph: Transition / State / Entity / Expectation nodes, updated after
+    every executed intent. ``reference`` is an optional ``memory.reference.Reference``."""
     def __init__(self, min_support: int = 3, reference=None):
         self.min_support = min_support
         self.reference = reference            # memory.reference.Reference (manual rules) or None
@@ -134,13 +143,16 @@ class TKG:
         return {**out, "level": "unseen" if out["ctx0_support"] == 0 else level}
 
     def coarse_expectation(self, coarse: str) -> Expectation | None:
+        """Expectation at the coarse level (intent kind, target kind), or None if never seen."""
         return self._exp("coarse", coarse)
 
     def count_ctx1(self, ctx1: str) -> int:
+        """How often this ctx1 key was observed."""
         e = self._exp("ctx1", ctx1)
         return e.support if e else 0
 
     def count(self, ctx0: str) -> int:
+        """How often this ctx0 key was observed (0 = a new situation)."""
         e = self._exp("ctx0", ctx0)
         return e.support if e else 0
 
@@ -149,12 +161,15 @@ class TKG:
         least ``min_support`` observations, otherwise backs off to ctx0 (``ctx1=None``: ctx0 only)."""
         ms = self.min_support if min_support is None else min_support
         e1 = self._exp("ctx1", ctx1) if ctx1 is not None else None
+        # back-off: trust the history-aware key (ctx1) only once it has min_support observations;
+        # otherwise use the situation alone (ctx0), even if ctx0 is thin or unseen
         if e1 is not None and e1.support >= ms:
             return e1.distribution(), "ctx1", e1.support, e1.id
         e0 = self._exp("ctx0", ctx0)
         return (e0.distribution() if e0 else {}), "ctx0", (e0.support if e0 else 0), f"exp:ctx0:{ctx0}"
 
     def prev_outcome(self, episode_key: str) -> str | None:
+        """Outcome key of the episode's last transition (None at the episode start); feeds ctx1."""
         ids = self._episodes.get(episode_key)
         return self.transitions[ids[-1]]["outcome"] if ids else None
 
@@ -202,6 +217,7 @@ class TKG:
             self.edges.append({"type": "TARGET", "source": tid, "target": self._add_entity(t["target"])})
         if assessed_against:
             self.edges.append({"type": "ASSESSED_AGAINST", "source": tid, "target": assessed_against})
+        # every transition is counted at all levels; the coarse level counts only (event type, success)
         levels = [("ctx1", t["ctx1"], t["outcome"]), ("ctx0", t["ctx0"], t["outcome"])]
         if t.get("coarse"):
             levels.append(("coarse", t["coarse"], t["outcome_coarse"]))
@@ -216,9 +232,11 @@ class TKG:
     # -- export -------------------------------------------------------------------
     @property
     def n_nodes(self) -> int:
+        """Total number of nodes of all four types."""
         return len(self.transitions) + len(self.states) + len(self.entities) + len(self.expectations)
 
     def export(self) -> dict:
+        """-> {schema, n_nodes, n_edges, nodes, edges} (the ``tkg.json`` format)."""
         # an ASSESSED_AGAINST edge may point to an expectation that did not exist yet at check time
         # (a novel situation); it exists after add(), so every edge endpoint is a node
         nodes = (list(self.transitions.values()) + list(self.states.values())
@@ -227,4 +245,5 @@ class TKG:
                 "nodes": nodes, "edges": self.edges}
 
     def export_json(self, path: Path | str):
+        """Write ``export()`` to ``path`` (the run dir's ``tkg.json``)."""
         Path(path).write_text(json.dumps(self.export(), indent=1, sort_keys=True), encoding="utf-8")

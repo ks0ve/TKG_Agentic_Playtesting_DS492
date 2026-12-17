@@ -1,5 +1,8 @@
 """Memory check: does a transition deviate from what memory expects?
 
+Paper: the memory-check trigger (Sec. 3.4 / 4.2). The TKG Agent uses ``tkg1``; the Always-on Hybrid
+uses ``every_n`` with n = 1; the other variants are compared offline by ``react_baseline.trigger_eval``.
+
 ``Trigger.check(transition, tkg) -> (fire, reason)``, called *before* the transition is added.
 After a check, ``trigger.detail`` describes it (level, support, usual outcome, expectation id) for
 logging and the LLM's MEMORY block; it is built only from the TKG.
@@ -30,6 +33,8 @@ from .abstraction import coarse_text, outcome_coarse_text, outcome_text
 
 
 class Trigger:
+    """Base class. ``check`` decides whether to hand the next decision to the LLM and records
+    ``self.detail`` (what memory expected) for logs and the MEMORY block."""
     name = "base"
 
     def __init__(self, min_support: int = 3):
@@ -37,6 +42,8 @@ class Trigger:
         self.min_support = min_support
 
     def check(self, transition: dict, tkg) -> tuple[bool, str | None]:
+        """-> (fire, reason). ``transition`` carries ctx0 / ctx1 / outcome keys (memory.abstraction);
+        ``tkg`` is the memory *before* this transition is added."""
         raise NotImplementedError
 
     def _memory_detail(self, transition: dict, tkg, ctx1) -> dict:
@@ -66,6 +73,10 @@ class Trigger:
 
 
 class TKGTrigger(Trigger):
+    """The memory-check trigger (Sec. 3.4 / 4.2): fire when the situation is new or the outcome is rare.
+
+    ``order=1`` is ``tkg1`` (the TKG Agent default), ``order=0`` is ``tkg0``, ``coarse=True`` is ``tkg1c``.
+    """
     def __init__(self, order: int = 1, min_support: int = 3, tau: float = 0.15, coarse: bool = False):
         super().__init__(min_support)
         self.order, self.tau, self.coarse = order, tau, coarse
@@ -73,22 +84,29 @@ class TKGTrigger(Trigger):
 
     def check(self, transition, tkg):
         if self.coarse:
+            # tkg1c: when ctx1 and ctx0 are both thin, fall back to the coarse key (intent kind, target
+            # kind) and compare only (event type, success); "novel" means even that was never seen
             d = self.detail = self._coarse_detail(transition, tkg)
             if d["level"] != "coarse":
                 return (True, "surprising") if d["p_outcome"] < self.tau else (False, None)
             if d["coarse_support"] == 0:
                 return True, "novel"
             return (True, "surprising") if d["p_outcome"] < self.tau else (False, None)
+        # expect() backs off from ctx1 to ctx0 when ctx1 has fewer than min_support observations
         d = self._memory_detail(transition, tkg, transition["ctx1"] if self.order >= 1 else None)
         self.detail = d
+        # new: this (intent kind, hands, target) situation was never seen, whatever the history
         if d["ctx0_support"] == 0:
             return True, "novel"
+        # rare: enough observations (>= min_support, default 3) and this outcome's share is
+        # below tau (default 0.15). With less support, a seen situation never fires.
         if d["support"] >= self.min_support and d["p_outcome"] < self.tau:
             return True, "surprising"
         return False, None
 
 
 class TKGSequenceTrigger(Trigger):
+    """``tkg1s``: fire whenever the ctx1 key (previous outcome + situation) is new; no rarity test."""
     name = "tkg1s"
 
     def check(self, transition, tkg):
@@ -111,6 +129,8 @@ class RefusalTrigger(Trigger):
 
 
 class TKGReferenceTrigger(Trigger):
+    """``tkg1r`` / ``tkg1r_strict``: tkg1 with the reference graph (game manual) as an extra lookup
+    level, so a first-time situation whose outcome a manual rule predicted does not fire."""
     def __init__(self, min_support: int = 3, tau: float = 0.15, strict: bool = False, reference=None):
         super().__init__(min_support)
         from .reference import default_reference
@@ -138,6 +158,7 @@ class TKGReferenceTrigger(Trigger):
 
 
 class RandomTrigger(Trigger):
+    """Scheduled baseline: fire with probability ``p`` (seeded), ignoring memory."""
     name = "random"
 
     def __init__(self, p: float = 0.1, seed: int = 0):
@@ -150,6 +171,7 @@ class RandomTrigger(Trigger):
 
 
 class EveryNTrigger(Trigger):
+    """Scheduled baseline: fire on every n-th check. n = 1 gives the Always-on Hybrid."""
     name = "every_n"
 
     def __init__(self, n: int = 10):
@@ -164,6 +186,8 @@ class EveryNTrigger(Trigger):
 
 def make_trigger(kind: str, *, p: float = 0.1, n: int = 10, tau: float = 0.15, min_support: int = 3,
                  seed: int = 0) -> Trigger:
+    """Build a trigger from its CLI name (``--trigger``): tkg1, tkg0, tkg1c, tkg1r, tkg1r_strict, tkg1s,
+    refusal, random, every_n."""
     if kind == "tkg1":
         return TKGTrigger(1, min_support, tau)
     if kind == "tkg0":
