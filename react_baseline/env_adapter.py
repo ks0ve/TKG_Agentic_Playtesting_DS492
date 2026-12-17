@@ -101,6 +101,7 @@ def make_env(task_id: str = "V2_task_01_tomato"):
 
 
 def list_tasks() -> list[str]:
+    """Task ids from SAGE's ``tasks.json``."""
     import json
     return json.loads((SAGE_SCENARIO_DIR / "tasks.json").read_text())
 
@@ -140,6 +141,7 @@ def _plate_desc(plate) -> str:
 
 
 def describe_item(item) -> str:
+    """Readable description of an env item (plate contents, chopped / cooked state)."""
     if item is None:
         return "nothing"
     if isinstance(item, I.Plate):
@@ -410,6 +412,7 @@ def step_context(env, action: int) -> dict:
 
 
 def finish_context(env, ctx: dict) -> dict:
+    """Complete a ``step_context`` record after the env step (held item and target tile after)."""
     u = env.unwrapped
     out = {k: v for k, v in ctx.items() if k != "_env_tile"}
     out["held_after"] = _item_record(u.agent[0].holding)
@@ -533,6 +536,7 @@ def _first_event(info) -> dict:
 
 
 def delivery_success(info) -> bool:
+    """True if this step's item_log has an accepted delivery."""
     return any(e.get("event_type") == "deliver"
                and e.get("details", {}).get("others", {}).get("success") is True
                for e in info.get("item_log", []) if isinstance(e, dict))
@@ -544,6 +548,7 @@ _DISPLAY_KEYS = set(_DEVICE_KEYS) | {"block"}
 
 
 def display_name(raw: str) -> str:
+    """Agent-facing name of an env tile / station (``block`` is shown as 'wall')."""
     if raw == "block":
         return "wall"
     return TILE_DESCRIPTIONS.get(raw, raw) if raw in _DISPLAY_KEYS else raw
@@ -665,6 +670,8 @@ def describe_event(info, ctx: dict | None = None) -> str:
 
 @dataclass
 class StepResult:
+    """One env step as seen by the harness: agent-visible text and state, plus the hidden
+    ``oracle`` (bug ids), which is logged but never shown to the agent."""
     obs_text: str           # agent-visible
     summary: str            # agent-visible one-liner for history
     reward: float
@@ -685,11 +692,13 @@ class EnvAdapter:
         self.state: dict = {}
 
     def reset(self) -> str:
+        """Reset the env; -> the first observation text."""
         self.env.reset()
         self.state = visible_state(self.env)
         return render_text(self.env)
 
     def step(self, action: int) -> StepResult:
+        """Run one raw action; -> StepResult with the rendered observation and the hidden oracle."""
         ctx = step_context(self.env, action)
         _, reward, done, info = self.env.step(int(action))
         rec = event_record(info, finish_context(self.env, ctx))
@@ -710,4 +719,5 @@ class EnvAdapter:
         )
 
     def close(self):
+        """Close the underlying env."""
         self.env.close()

@@ -25,10 +25,12 @@ NORMAL_PLAY_YAML = REPO_ROOT / "configs" / "normal_play_bugs.yaml"
 
 
 def solution_tasks() -> list[str]:
+    """Tasks with a scripted solution in ``configs/solutions/``."""
     return sorted(p.stem for p in SOLUTIONS_DIR.glob("*.yaml"))
 
 
 def load_solution(task: str) -> list[str]:
+    """The scripted intent sequence for ``task``."""
     return list(yaml.safe_load((SOLUTIONS_DIR / f"{task}.yaml").read_text(encoding="utf-8"))["intents"])
 
 
@@ -64,6 +66,7 @@ def run_solution(task: str) -> dict:
 
 
 def load_normal_play(path: Path | str | None = None) -> dict[str, list[int]]:
+    """Task -> oracle ids that fire during correct play (``configs/normal_play_bugs.yaml``)."""
     path = Path(path or NORMAL_PLAY_YAML)
     if not path.exists():
         return {}
@@ -89,6 +92,7 @@ def write_normal_play(results: dict[str, dict], path: Path | str | None = None):
 
 
 def main(argv=None):
+    """CLI: replay every scripted solution; ``--write`` refreshes their normal-play entries."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--write", action="store_true", help="rewrite configs/normal_play_bugs.yaml")
     args = p.parse_args(argv)

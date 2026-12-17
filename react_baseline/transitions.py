@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 
 @dataclass
 class VisibleTransition:
+    """One executed intent as the agent could see it (one row of transitions.jsonl)."""
     prev_state: dict
     intent: str
     primitive_actions: list[int]
@@ -39,4 +40,5 @@ class VisibleTransition:
     reference_verdict: str | None = None   # match | mismatch | none (no rule)
 
     def to_row(self) -> dict:
+        """-> the JSON row."""
         return asdict(self)

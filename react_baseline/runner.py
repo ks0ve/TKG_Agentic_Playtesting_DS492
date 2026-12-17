@@ -34,6 +34,7 @@ BUG_REPORT_WINDOW = 3  # bug_reports.jsonl pairs each report with oracle bugs wi
 
 @dataclass
 class Budgets:
+    """Run budgets; the run stops when any one runs out (None = no limit)."""
     max_env_steps: int = 2000
     max_llm_calls: int | None = None
     max_tokens: int | None = None
@@ -42,6 +43,7 @@ class Budgets:
 
 @dataclass
 class RunStats:
+    """Counters accumulated during a run; written to summary.json."""
     global_step: int = 0
     episodes: int = 1
     llm_calls: int = 0
@@ -66,11 +68,13 @@ class RunStats:
     # phase -> [llm_calls, input_tokens, output_tokens]
 
     def usd_of(self, input_tokens: int, output_tokens: int) -> float | None:
+        """USD for a token count at the profile's prices (None if prices are unknown)."""
         if self.price_in_per_mtok is None or self.price_out_per_mtok is None:
             return None
         return (input_tokens * self.price_in_per_mtok + output_tokens * self.price_out_per_mtok) / 1e6
 
     def phase_usd(self, phase: str) -> float | None:
+        """USD spent in one phase ('explore' or 'repro')."""
         if self.price_in_per_mtok is None or self.price_out_per_mtok is None:
             return None
         _, i, o = self.phase_calls[phase]
@@ -78,10 +82,12 @@ class RunStats:
 
     @property
     def tokens(self) -> int:
+        """Input + output tokens so far."""
         return self.input_tokens + self.output_tokens
 
     @property
     def usd(self) -> float | None:
+        """USD spent so far (None if prices are unknown)."""
         if self.price_in_per_mtok is None or self.price_out_per_mtok is None:
             return None
         return (self.input_tokens * self.price_in_per_mtok
@@ -89,6 +95,7 @@ class RunStats:
 
 
 def git_commit(path: Path) -> str | None:
+    """HEAD commit of the repo at ``path`` (None if unavailable)."""
     try:
         out = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
                              capture_output=True, text=True, timeout=10)
@@ -98,6 +105,7 @@ def git_commit(path: Path) -> str | None:
 
 
 def git_dirty(path: Path) -> bool | None:
+    """True if the repo at ``path`` has uncommitted changes (None if unavailable)."""
     try:
         out = subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
                              capture_output=True, text=True, timeout=10)
@@ -107,6 +115,7 @@ def git_dirty(path: Path) -> bool | None:
 
 
 def seed_everything(seed: int, adapter: EnvAdapter):
+    """Seed Python ``random``, NumPy and the env's action space."""
     random.seed(seed)
     np.random.seed(seed)
     adapter.env.action_space.seed(seed)
@@ -115,6 +124,7 @@ def seed_everything(seed: int, adapter: EnvAdapter):
 
 
 def make_run_dir(out_root: Path, agent: str, task: str, seed: int) -> Path:
+    """Create ``<out_root>/<timestamp>_<agent>_<task>_seed<N>`` (suffixed if it exists)."""
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = Path(out_root) / f"{stamp}_{agent}_{task}_seed{seed}"
     suffix = 1
@@ -248,6 +258,7 @@ def actor_fields(trig_rows, step_rows: list[dict], task: str) -> dict:
 
 
 def phase_split(stats: RunStats, step_rows: list[dict]) -> dict:
+    """Summary fields split by phase (explore vs. reproduction): steps, calls, tokens, USD, bugs."""
     out = {}
     for ph in ("explore", "repro"):
         calls, tin, tout = stats.phase_calls[ph]

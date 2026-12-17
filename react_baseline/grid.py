@@ -31,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 @dataclass
 class Combo:
+    """One grid combination (agent, profile, task, seed) with its CLI argv, run dir and config hash."""
     agent: str
     profile: str | None
     task: str
@@ -42,6 +43,7 @@ class Combo:
 
     @property
     def label(self) -> str:
+        """'agent/profile/task/seedN'."""
         return f"{self.agent}/{self.profile or '-'}/{self.task}/seed{self.seed}"
 
 
@@ -97,6 +99,7 @@ def _base_argv(g: dict, agent: str, prof, task: str, seed: int) -> list[str]:
 
 
 def combos(g: dict, only: str | None = None) -> list[Combo]:
+    """Expand a grid into its combinations; ``only`` filters by agent or agent/profile."""
     identity = frozen.code_identity()
     out_root = REPO_ROOT / g.get("out_dir", f"runs/grids/{g['name']}")
     res = []
@@ -118,6 +121,8 @@ def combos(g: dict, only: str | None = None) -> list[Combo]:
 
 
 def status(c: Combo) -> str:
+    """'done' if the run dir has a summary with stop_reason max_env_steps and the same config hash;
+    else 'pending' or 'stale'."""
     if not c.run_dir.exists():
         return "pending"
     try:
@@ -134,6 +139,7 @@ def _fmt_h(seconds: float) -> str:
 
 
 def dry_run(g: dict, cs: list[Combo]) -> str:
+    """Table of every combination with its status and estimated wall time and USD."""
     lines, tot_wall, tot_usd = [], 0.0, 0.0
     lines.append(f"{'status':8} {'est. wall':>9} {'est. $':>8}  combination  [estimate source]")
     for c in cs:
@@ -172,6 +178,7 @@ def frozen_mismatches(g: dict) -> list[str]:
 
 
 def main(argv=None):
+    """CLI: check the freezes, then run (or ``--dry-run``) the pending combinations in order."""
     ap = argparse.ArgumentParser(description="Resumable experiment grid")
     ap.add_argument("grid")
     ap.add_argument("--only", default=None,
