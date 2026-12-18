@@ -1,6 +1,6 @@
 """Memory check: does a transition deviate from what memory expects?
 
-Paper: the memory-check trigger (Sec. 3.4 / 4.2). The TKG Agent uses ``tkg1``; the Always-on Hybrid
+Paper: the memory-check trigger. The TKG Agent uses ``tkg1``; the Always-on Hybrid
 uses ``every_n`` with n = 1; the other variants are compared offline by ``react_baseline.trigger_eval``.
 
 ``Trigger.check(transition, tkg) -> (fire, reason)``, called *before* the transition is added.
