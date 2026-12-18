@@ -6,8 +6,6 @@ records every executed action in a temporal knowledge graph (TKG). A memory chec
 only when a situation is new or its outcome is rare. We compare this TKG Agent with a ReAct baseline, an
 always-on hybrid and two random baselines on bug discovery and LLM cost.
 
-Paper: [link to be added]
-
 ## Architecture
 
 Each step goes game → translator → memory check. If the outcome was as expected, the exploration agent
