@@ -58,6 +58,7 @@ STATION_ALIASES = {
 # Parsing
 @dataclass
 class Intent:
+    """One parsed intent (move, wait, goto, interact, or invalid with ``error`` set)."""
     kind: str                 # move | wait | goto | interact | invalid
     text: str                 # canonical form, e.g. "goto(3,1)"
     action: int | None = None
@@ -238,6 +239,8 @@ class VisibleStep:
 
 @dataclass
 class ExecResult:
+    """Result of executing one intent: the raw actions run, events, stop reason and a compact
+    agent-visible ``trace``."""
     intent: str
     kind: str
     primitive_actions: list[int] = field(default_factory=list)
@@ -251,10 +254,12 @@ class ExecResult:
 
     @property
     def n_steps(self) -> int:
+        """Env steps this intent took."""
         return len(self.primitive_actions)
 
     @property
     def done(self) -> bool:
+        """True if the episode ended during this intent."""
         return bool(self.final and self.final.done)
 
     @property
@@ -277,12 +282,15 @@ class ExecResult:
         return s
 
     def to_dict(self) -> dict:
+        """The ``executor_result`` entry logged in llm_calls.jsonl."""
         return {"intent": self.intent, "kind": self.kind, "n_steps": self.n_steps,
                 "stop_reason": self.stop_reason, "error": self.error, "note": self.note,
                 "coerced": self.coerced}
 
 
 class ActionReader:
+    """Paper: the Action reader. Deterministic, LLM-free executor shared by every agent: turns one
+    intent into raw button presses (BFS paths, stop rules)."""
     def __init__(self, max_macro_len: int = DEFAULT_MAX_MACRO_LEN):
         self.max_macro_len = max_macro_len
 

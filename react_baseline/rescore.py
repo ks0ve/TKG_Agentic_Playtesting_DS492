@@ -73,6 +73,7 @@ def adjusted_fields(summary: dict, reports: list[dict], attempts: list[dict], no
 
 
 def rescore_run(run_dir: Path | str, normal_play: dict | None = None) -> dict:
+    """Write ``summary_rescored.json`` for one run (summary plus ``*_adj`` fields); -> its content."""
     run_dir = Path(run_dir)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     normal_play = load_normal_play() if normal_play is None else normal_play
@@ -88,6 +89,7 @@ def rescore_run(run_dir: Path | str, normal_play: dict | None = None) -> dict:
 
 
 def run_dirs(path: Path) -> list[Path]:
+    """The run itself, or every finished non-stale run dir inside a grid dir."""
     if (path / "summary.json").exists():
         return [path]
     return sorted(d for d in path.iterdir()
@@ -127,6 +129,7 @@ def table(rows: list[dict]) -> str:
 
 
 def main(argv=None):
+    """CLI: rescore a run or grid dir and print the arm x task table."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("path", help="a run directory or a grid directory of runs")
     args = p.parse_args(argv)

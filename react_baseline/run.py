@@ -32,6 +32,7 @@ PAID_MAX_USD_CEILING = 2.0
 
 
 def parse_args(argv=None):
+    """Parse the CLI flags (see the README flag table)."""
     p = argparse.ArgumentParser(description="ReAct / random bug-hunting baseline on Overcooked Plus")
     p.add_argument("--agent", choices=list(AGENTS), required=True,
                    help="; ".join(f"{k}: {v}" for k, v in AGENTS.items()))
@@ -285,6 +286,7 @@ def run_one(args, seed: int, ignore: list[int]):
 
 
 def main(argv=None):
+    """CLI entry point: one run per seed, then a mean +- sd summary when several seeds are given."""
     args = parse_args(argv)
     ignore = [int(x) for x in args.ignore_bug_ids.split(",") if x.strip()]
     summaries, run_dirs = [], []

@@ -1,5 +1,7 @@
 """Coordinate-free abstraction of agent-visible transitions (the TKG's expectation keys).
 
+Paper: the coordinate-free situation keys. ctx0 is "the situation", ctx1 adds what happened just before.
+
 Built only from structured agent-visible data: ``env_adapter.visible_state`` dicts and the
 event records (``held_before``, ``held_after``, ``tile``, ``tile_before``, ``tile_after``). No
 observation text is parsed, so translator wording changes do not affect the keys.
@@ -41,6 +43,7 @@ def item_str(rec: dict | None) -> str:
 
 
 def hands_str(rec: dict | None) -> str:
+    """'hands:<item>' entity string of what the agent holds."""
     return f"hands:{item_str(rec)}"
 
 
@@ -84,18 +87,22 @@ def tile_from_state(state: dict, x: int, y: int) -> str:
 
 
 def intent_kind(kind: str) -> str:
+    """Action-reader intent kind -> move | interact | wait (goto counts as move, invalid as wait)."""
     return _KIND.get(kind, "wait")
 
 
 def ctx0_key(kind: str, held_before: dict | None, target_before: str) -> str:
+    """The situation key: 'intent kind | hands:<held> | <target entity>'."""
     return _SEP.join((intent_kind(kind), hands_str(held_before), target_before))
 
 
 def ctx1_key(prev_outcome: str | None, ctx0: str) -> str:
+    """The situation key with temporal context: '<previous outcome or START> || <ctx0>'."""
     return f"{prev_outcome or START} || {ctx0}"
 
 
 def outcome_key(event: dict | None) -> str:
+    """'event type | success | hands:<held after> | <target after>' (success '-' when the event has none)."""
     ev = event or {}
     success = ev.get("success")
     return _SEP.join((str(ev.get("type") or "none"), "-" if success is None else str(success),
@@ -108,10 +115,12 @@ def target_kind(entity: str) -> str:
 
 
 def coarse_key(kind: str, target: str) -> str:
+    """The coarse level: 'intent kind | target kind', with the target's state dropped (used by tkg1c)."""
     return _SEP.join((intent_kind(kind), target_kind(target)))
 
 
 def outcome_coarse_key(event: dict | None) -> str:
+    """'event type | success': the outcome counted at the coarse level."""
     ev = event or {}
     success = ev.get("success")
     return _SEP.join((str(ev.get("type") or "none"), "-" if success is None else str(success)))
@@ -166,6 +175,7 @@ def entity_text(entity: str) -> str:
 
 
 def outcome_text(outcome: str) -> str:
+    """Readable form of an outcome key for the MEMORY block."""
     et, success, hands, target = outcome.split(_SEP)
     verb = _VERBS.get(et, "something happened")
     if et == "deliver":
@@ -179,6 +189,7 @@ def outcome_text(outcome: str) -> str:
 
 
 def outcome_coarse_text(outcome_coarse: str) -> str:
+    """Readable form of a coarse outcome key."""
     et, success = outcome_coarse.split(_SEP)
     if et == "deliver":
         return "delivered: order ACCEPTED" if success == "True" else "delivered: order REJECTED"
@@ -188,10 +199,12 @@ def outcome_coarse_text(outcome_coarse: str) -> str:
 
 
 def coarse_text(coarse: str) -> str:
+    """Readable form of a coarse key, e.g. 'interact with a cutting board'."""
     kind, tkind = coarse.split(_SEP)
     return f"{kind} with a {tkind}" if tkind != "none" else kind
 
 
 def situation_text(ctx0: str) -> str:
+    """Readable form of a ctx0 key for the MEMORY block."""
     kind, hands, target = ctx0.split(_SEP)
     return f"{kind}, holding {entity_text(hands)}; target {entity_text(target)}"

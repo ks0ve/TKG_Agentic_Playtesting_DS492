@@ -47,6 +47,7 @@ COUNTER_METHODS = ("scoop", "carry")
 
 
 class PlanError(RuntimeError):
+    """Raised when the planner cannot carry out a step of a correct-play variant."""
     pass
 
 
@@ -267,6 +268,7 @@ class Kitchen:
 
 # ---------------------------------------------------------------------------- variants
 def recipe(task: str) -> list[str]:
+    """Ingredients of the task's order."""
     from .env_adapter import EnvAdapter
     a = EnvAdapter(task)
     try:
@@ -300,6 +302,7 @@ def variants(ingredients: list[str]) -> list[dict]:
 
 
 def variant_name(v: dict) -> str:
+    """Readable name of one correct-play variant."""
     plating = ",".join(f"{i}:{m}" for i, m in zip(v["assembly"], v["methods"]))
     name = f"{v['schedule']}; plate {plating}"
     if v["schedule"] == "prep_first":
@@ -308,6 +311,7 @@ def variant_name(v: dict) -> str:
 
 
 def play_variant(task: str, v: dict) -> dict:
+    """Play one correct-play variant through the Action reader; -> its oracle ids and delivery result."""
     k = Kitchen(task)
     error = None
     try:
@@ -338,6 +342,7 @@ def play_variant(task: str, v: dict) -> dict:
 
 
 def plan_task(task: str, progress=None) -> dict:
+    """Play every correct-play variant of ``task``; -> per-variant ids and their union."""
     ings = recipe(task)
     unsupported = sorted(set(ings) - SUPPORTED)
     if unsupported:
@@ -374,6 +379,7 @@ HEADER = """\
 
 
 def load_yaml(path=None) -> dict:
+    """Read ``configs/normal_play_bugs.yaml``."""
     path = Path(path or NORMAL_PLAY_YAML)
     if not path.exists():
         return {"tasks": {}}
@@ -389,6 +395,7 @@ yaml.SafeDumper.add_representer(_Flow, lambda d, v: d.represent_sequence("tag:ya
 
 
 def write_yaml(data: dict, path=None):
+    """Write ``configs/normal_play_bugs.yaml``."""
     path = Path(path or NORMAL_PLAY_YAML)
     tasks = {}
     for t, e in sorted((data.get("tasks") or {}).items()):
@@ -406,6 +413,7 @@ def write_yaml(data: dict, path=None):
 
 
 def planner_entry(result: dict, scripted: dict | None) -> dict:
+    """The YAML entry for a task, built from ``plan_task``'s result."""
     entry = {
         "source": "planner",
         "bug_ids_raw": result["union"],
@@ -423,6 +431,7 @@ def planner_entry(result: dict, scripted: dict | None) -> dict:
 
 
 def main(argv=None):
+    """CLI: plan the given tasks; ``--write`` updates the normal-play sets."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--task", action="append", help="task id (repeatable)")

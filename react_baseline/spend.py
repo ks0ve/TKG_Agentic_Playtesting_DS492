@@ -43,15 +43,18 @@ class SpendGuardError(RuntimeError):
 
 @dataclass
 class Budget:
+    """Project spend cap from ``configs/budget.yaml``."""
     project_cap_usd: float
     safety_margin_usd: float
 
     @property
     def limit(self) -> float:
+        """Usable budget: cap minus safety margin."""
         return self.project_cap_usd - self.safety_margin_usd
 
 
 def load_budget(path: Path | str = BUDGET_YAML) -> Budget:
+    """Read ``configs/budget.yaml``."""
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     return Budget(float(data["project_cap_usd"]), float(data.get("safety_margin_usd", 0.0)))
 
@@ -70,12 +73,14 @@ def _now() -> str:
 
 
 class Ledger:
+    """Paper: the spend ledger. Append-only ``spend/ledger.jsonl`` of reservations and final costs."""
     def __init__(self, path: Path | str = LEDGER_PATH, budget: Budget | None = None):
         self.path = Path(path)
         self.budget = budget or load_budget()
 
     # -- reading -------------------------------------------------------------
     def records(self) -> list[dict]:
+        """All ledger records, in file order."""
         if not self.path.exists():
             return []
         out = []
@@ -96,21 +101,26 @@ class Ledger:
         return res, fin
 
     def spent(self) -> float:
+        """Sum of finalized costs."""
         _, fin = self.state()
         return sum(float(r.get("usd_cost") or 0.0) for r in fin.values())
 
     def open_reservations(self) -> list[dict]:
+        """Reservations without a final record (counted at their full ``max_usd``)."""
         res, fin = self.state()
         return [r for k, r in res.items() if k not in fin]
 
     def committed(self) -> float:
+        """Spent plus open reservations."""
         return self.spent() + sum(float(r["max_usd"]) for r in self.open_reservations())
 
     def remaining(self) -> float:
+        """Budget left for new runs."""
         return self.budget.limit - self.committed()
 
     # -- guarding / writing --------------------------------------------------
     def preflight(self, max_usd: float):
+        """Raise SpendGuardError if a run capped at ``max_usd`` could exceed the budget."""
         total = self.committed() + float(max_usd)
         if total > self.budget.limit + 1e-9:
             raise SpendGuardError(
@@ -128,18 +138,21 @@ class Ledger:
             os.fsync(f.fileno())
 
     def reserve(self, run_dir, profile: str, model: str, max_usd: float):
+        """Check the budget and append a reservation record at run start."""
         self.preflight(max_usd)
         self._append({"type": "reservation", "run_dir": _key(run_dir), "profile": profile,
                       "model": model, "max_usd": float(max_usd), "ts": _now(), "status": "running"})
 
     def finalize(self, run_dir, usd_cost, input_tokens: int, output_tokens: int, status: str,
                  stop_reason: str | None = None):
+        """Append the final record (actual cost, tokens, status) at run end."""
         self._append({"type": "final", "run_dir": _key(run_dir),
                       "usd_cost": None if usd_cost is None else float(usd_cost),
                       "input_tokens": int(input_tokens), "output_tokens": int(output_tokens),
                       "status": status, "stop_reason": stop_reason, "ts": _now()})
 
     def reconcile(self, run_dir) -> dict:
+        """Finalize a reservation left open by a killed run, from its summary.json."""
         key = _key(run_dir)
         res, fin = self.state()
         if key not in res:
@@ -157,6 +170,7 @@ class Ledger:
 
     # -- reporting -----------------------------------------------------------
     def report(self) -> str:
+        """Readable spend report (spent, remaining, per profile and per run)."""
         res, fin = self.state()
         lines = [f"Project cap ${self.budget.project_cap_usd:.2f}, safety margin "
                  f"${self.budget.safety_margin_usd:.2f} -> usable ${self.budget.limit:.2f}",
@@ -268,6 +282,7 @@ def estimate_run(agent: str, profile, steps: int, pilot_root: Path | str = PILOT
 
 
 def main(argv=None):
+    """CLI: print the spend report, or ``--reconcile RUN_DIR``."""
     p = argparse.ArgumentParser(description="Project spend ledger for paid LLM runs")
     p.add_argument("--reconcile", metavar="RUN_DIR", default=None,
                    help="finalize a stale reservation from RUN_DIR/summary.json")

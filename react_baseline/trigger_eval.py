@@ -1,5 +1,7 @@
 """Shadow-mode trigger evaluation (oracle-side analysis; no LLM, nothing reaches an agent).
 
+Paper: the offline trigger study (memory-check trigger and its variants vs. matched baselines).
+
     python -m react_baseline.trigger_eval --grid-tasks --seeds 0,1,2 --steps 1000
     python -m react_baseline.trigger_eval --task V2_task_11_tomato_lettuce_onion --seeds 0 --steps 500
 
@@ -90,6 +92,8 @@ def _classes() -> dict[int, str]:
 
 
 def score(rows: list[dict], step_rows: list[dict], normal, k: int = DEFAULT_INVESTIGATE_K) -> dict:
+    """Metrics of one replay (fire rate, precision / recall against the oracle with normal-play ids
+    removed, projected LLM calls per 1k steps, fires per 100-step window)."""
     ev = evaluate(rows, step_rows, normal, _CLASSES)
     ev["fire_rate"] = (ev["fires"] / ev["checks"]) if ev["checks"] else None
     steps = len(step_rows) or 1
@@ -109,6 +113,8 @@ MATCHED = ("tkg1", "tkg1c")
 
 def eval_trajectory(trans, step_rows, normal, warmup: int, seed: int, k: int = DEFAULT_INVESTIGATE_K,
                     triggers=TRIGGERS, matched=MATCHED) -> dict:
+    """Score every trigger on one trajectory, plus random / every_n baselines matched to the fire
+    rate of each trigger in ``matched``. -> {trigger name: metrics}."""
     out = {}
     for name in triggers:
         out[name] = score(replay(trans, make_trigger(name, seed=seed), warmup), step_rows, normal, k)
@@ -122,6 +128,7 @@ def eval_trajectory(trans, step_rows, normal, warmup: int, seed: int, k: int = D
 
 
 def sweep_trajectory(trans, step_rows, normal, warmup: int) -> dict:
+    """tkg1c over the grid SWEEP_TAU x SWEEP_MIN_SUPPORT x SWEEP_K on one trajectory."""
     out = {}
     for tau, ms in itertools.product(SWEEP_TAU, SWEEP_MIN_SUPPORT):
         rows = replay(trans, TKGTrigger(1, ms, tau, coarse=True), warmup)
@@ -140,6 +147,7 @@ def _fmt(x, nd=3):
 
 
 def table(per_seed: dict[str, list[dict]], label: str = "trigger") -> str:
+    """Markdown table of METRICS, mean over seeds, one row per trigger."""
     lines = [f"| {label} | " + " | ".join(METRICS) + " |", "|" + "---|" * (len(METRICS) + 1)]
     for name, rows in per_seed.items():
         lines.append(f"| {name} | " + " | ".join(_fmt(_mean(rows, m), 1 if m.startswith("llm") else 3)

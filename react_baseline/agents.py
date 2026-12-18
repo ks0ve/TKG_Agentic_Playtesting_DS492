@@ -12,6 +12,9 @@ baseline), ``ReActAgent(action_space="primitive")`` (CLI ``react-raw``, the MVP
 ablation; MVP system prompt except the v2.1 Bug-report format sentence, observations and
 history from the shared translator), ``RandomAgent`` (uniform over the
 5 raw actions) and ``RandomIntentAgent`` (uniform over currently valid intents).
+
+Paper names: ``react`` is the "ReAct Baseline"; ``random`` is "Random moves" and
+``random-intent`` is "Random intents".
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ _NAME_TO_ACTION = {"right": 0, "down": 1, "left": 2, "up": 3, "wait": 4, "stay":
 
 @dataclass
 class Decision:
+    """What an agent returns from ``act``: raw actions or intents, plus the LLM-call record (if any)."""
     actions: list[int] = field(default_factory=list)
     llm_call: dict | None = None
     intents: list | None = None     # intent strings/Intents; if None, `actions` run as primitives
@@ -38,6 +42,7 @@ class Decision:
 
 @dataclass
 class ParsedResponse:
+    """Fields parsed from one LLM reply (Thought / Action / Bug report / Reproduced)."""
     thought: str = ""
     actions: list[int] = field(default_factory=list)
     bug_report: str | None = None
@@ -68,6 +73,8 @@ _NON_REPORT_ANY = re.compile(r"\bno (?:clear )?(?:defect|bug) (?:is )?(?:confirm
 
 
 def is_non_report(report: str) -> bool:
+    """True if a 'Bug report:' line says there is no bug (e.g. 'no defect found'); such lines
+    are logged as discarded, not counted as reports."""
     low = report.lower().lstrip("*_`'\" ")
     return low.startswith(_NON_REPORT_START) or bool(_NON_REPORT_ANY.search(report))
 
@@ -133,6 +140,7 @@ def parse_intent_response(text: str, intents_per_call: int = 1) -> ParsedRespons
 
 
 class RandomAgent:
+    """Paper: "Random moves" (``--agent random``). Uniform over the 5 raw actions; no LLM."""
     name = "random"
     action_space = "primitive"
 
@@ -142,17 +150,22 @@ class RandomAgent:
         self.rng = random.Random(seed)
 
     def act(self, obs_text: str, state: dict | None = None) -> Decision:
+        """One uniformly random raw action."""
         return Decision([self.rng.randrange(5)])
 
     def observe(self, executed: list[int], summary: str, results=None):
+        """No memory: nothing to update."""
         pass
 
     def on_episode_reset(self):
+        """No state to reset."""
         pass
 
 
 class RandomIntentAgent(RandomAgent):
-    """No-LLM baseline through the same Action reader: one intent per decision,
+    """Paper: "Random intents" (``--agent random-intent``).
+
+    No-LLM baseline through the same Action reader: one intent per decision,
     uniform over ``valid_intents(state)`` (moves, wait, goto every reachable
     floor tile, interact every reachable non-floor tile)."""
 
@@ -160,15 +173,19 @@ class RandomIntentAgent(RandomAgent):
     action_space = "intent"
 
     def act(self, obs_text: str, state: dict | None = None) -> Decision:
+        """One intent drawn uniformly from ``valid_intents(state)``."""
         return Decision(intents=[self.rng.choice(valid_intents(state))])
 
 
 class ContextOverflowError(RuntimeError):
+    """Raised when even a prompt with no history exceeds the context window."""
     pass
 
 
 class ReActAgent:
-    """Vanilla ReAct: Thought -> Action -> Observation, with only a rolling
+    """Paper: the "ReAct Baseline" (``--agent react``, intent action space).
+
+    Vanilla ReAct: Thought -> Action -> Observation, with only a rolling
     window of the last ``history`` turns as memory.
 
     ``action_space="primitive"``: Action is 1..actions_per_call raw moves (MVP).
@@ -219,19 +236,23 @@ class ReActAgent:
         return entry.startswith("=== ")
 
     def on_episode_reset(self):
+        """Add the episode-reset marker to the history."""
         self.episode += 1
         self.entries.append(self.RESET_MARKER)
 
     # -- agent-driven reproduction hooks (runner-level protocol, see repro.py) --
     def on_repro_start(self, report: str, steps: int):
+        """Reproduction hook: mark the attempt in the history and remember the report."""
         self.episode += 1
         self.entries.append(START_MARKER)
         self.repro_report, self.repro_steps_left = report, steps
 
     def on_repro_tick(self, steps_left: int):
+        """Reproduction hook: update the steps left shown in the prompt."""
         self.repro_steps_left = steps_left
 
     def on_repro_end(self):
+        """Reproduction hook: mark the end of the attempt in the history."""
         self.episode += 1
         self.entries.append(END_MARKER)
         self.repro_report = None
@@ -251,6 +272,7 @@ class ReActAgent:
         return f"[{label}]"
 
     def observe(self, executed: list[int], summary: str, results=None):
+        """Append the executed decision (thought, action, executor trace, result) to the history."""
         p = self._pending or ParsedResponse()
         self._turn_index += 1
         head = self._turn_label(executed, results)
@@ -304,6 +326,8 @@ class ReActAgent:
             n -= 1
 
     def act(self, obs_text: str, state: dict | None = None) -> Decision:
+        """One LLM call: build the prompt, call the model, parse the reply. An unparseable reply
+        runs wait and sets a format reminder for the next turn."""
         user, n_used = self.build_prompt(obs_text)
         resp = self.llm.complete(self.system, user)
         if self.action_space == "intent":

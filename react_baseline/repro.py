@@ -1,5 +1,7 @@
 """Agent-driven reproduction: a runner-level protocol, reused unchanged by any agent.
 
+Paper: "Reproduction". Used identically by the ReAct Baseline, the TKG Agent and the Always-on Hybrid.
+
 After an agent files a bug report while exploring, the runner may start a
 reproduction attempt: reset the env, tell the agent (through optional hooks) to
 reproduce *its own report*, and give it ``steps`` env steps. Whether to attempt is
@@ -28,15 +30,18 @@ _REPRODUCED = re.compile(r"^[\s*#>_`-]*reproduced[\s*_`]*[:：]\s*[*_`]*\s*(yes|
 
 
 def parse_reproduced(text: str) -> bool:
+    """True if an LLM reply contains a 'Reproduced: yes' line (markdown and case tolerated)."""
     return bool(_REPRODUCED.search(text or ""))
 
 
 def task_block(report: str, steps_left: int) -> str:
+    """The REPRODUCTION TASK line added to each turn prompt during an attempt."""
     return TASK_TEMPLATE.format(report=report, steps=steps_left)
 
 
 @dataclass
 class ReproConfig:
+    """Reproduction settings (``--repro*`` flags; the final grids use 50-step attempts)."""
     enabled: bool = False
     steps: int = 100            # env steps per attempt
     max_attempts: int = 5       # per run
@@ -52,6 +57,7 @@ def _tokens(text: str) -> list[str]:
 
 
 def near_duplicate(a: str, b: str, threshold: float) -> bool:
+    """True if two reports have the same tokens or a token Jaccard >= ``threshold``."""
     ta, tb = _tokens(a), _tokens(b)
     if ta == tb:
         return True
@@ -63,6 +69,9 @@ def near_duplicate(a: str, b: str, threshold: float) -> bool:
 
 @dataclass
 class ReproController:
+    """Decides when to start an attempt, tracks the running one and scores it afterwards.
+    The runner ends an attempt on a "Reproduced: yes" reply, after ``cfg.steps`` env steps, or when
+    the run's budget runs out."""
     cfg: ReproConfig
     max_env_steps: int
     attempted_reports: list = field(default_factory=list)
@@ -73,16 +82,21 @@ class ReproController:
 
     @property
     def phase(self) -> str:
+        """'repro' during an attempt, else 'explore' (logged on every step row)."""
         return "repro" if self.current is not None else "explore"
 
     @property
     def attempt_id(self):
+        """Id of the running attempt, or None."""
         return self.current["attempt_id"] if self.current else None
 
     def consider(self, report: str, global_step: int) -> str | None:
         """Agent-side decision. Returns None to start an attempt, else the skip reason."""
         if not self.cfg.enabled or self.current is not None:
             return "disabled" if not self.cfg.enabled else "in_attempt"
+        # stop rules, checked in this order: no run budget left, a near-duplicate of a report already
+        # attempted, max_attempts (5) reached, or the attempt would take attempts past max_fraction
+        # (30%) of the run's env-step budget
         if global_step >= self.max_env_steps:
             reason = "no_budget"
         elif any(near_duplicate(report, r, self.cfg.dedup_jaccard) for r in self.attempted_reports):
@@ -97,6 +111,8 @@ class ReproController:
         return reason
 
     def start(self, report: str, source: dict, source_strict: list[int], global_step: int):
+        """Open an attempt for ``report``. ``source_strict`` = oracle ids strictly attributed to it
+        (kept for scoring only; never shown to the agent)."""
         self.attempted_reports.append(report)
         self.current = {
             "attempt_id": len(self.attempts), "source_report": report,
@@ -110,9 +126,11 @@ class ReproController:
         }
 
     def steps_in_attempt(self, global_step: int) -> int:
+        """Env steps used by the running attempt so far."""
         return global_step - self.current["start_global_step"] if self.current else 0
 
     def steps_left(self, global_step: int) -> int:
+        """Env steps left in the running attempt (0 ends it)."""
         return max(self.cfg.steps - self.steps_in_attempt(global_step), 0)
 
     def finish(self, end_reason: str, global_step: int, step_rows: list[dict]) -> dict:
@@ -136,6 +154,8 @@ class ReproController:
         return cur
 
     def summary(self) -> dict:
+        """Reproduction fields for summary.json; success rate is over attempts whose source report
+        had a strict oracle match."""
         scored = [a for a in self.attempts if a["oracle_reproduced"] is not None]
         return {
             "repro_attempts": len(self.attempts),

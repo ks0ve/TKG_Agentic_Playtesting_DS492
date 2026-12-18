@@ -17,6 +17,7 @@ UNREACHABLE = "unreachable_on_shipped_maps"
 
 
 def load_taxonomy(path: Path | str = TAXONOMY_CSV) -> dict[int, dict]:
+    """Bug id -> row of ``configs/bug_taxonomy_draft.csv``."""
     with open(path, encoding="utf-8", newline="") as f:
         return {int(r["bug_id"]): r for r in csv.DictReader(f)}
 

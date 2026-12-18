@@ -1,5 +1,7 @@
 """Reference expectations from the game manual (configs/reference_rules.yaml).
 
+Paper: the reference graph. Used as an extra lookup level by the ``tkg1r`` triggers and the MEMORY block.
+
 The rules are written only from the GAME RULES text of the system prompt plus Tom's floor-movement
 rule (see the YAML header); bug_manager.py, the taxonomy and normal_play_bugs were not consulted.
 They are keyed on the TKG's ctx0 abstraction (intent kind | hands:<held> | target entity) and predict
@@ -34,6 +36,8 @@ _SUCCESS = {"ok": r"True|-", "any": r".*", "True": "True", "False": "False"}
 
 @dataclass
 class Rule:
+    """One manual rule: which ctx0 situations it covers (``intents``, ``held``, ``target`` regexes) and
+    the outcome it predicts (``expect``)."""
     id: str
     intents: tuple
     held: re.Pattern
@@ -46,6 +50,7 @@ class Rule:
 
 @dataclass
 class RuleHit:
+    """A rule that matched a ctx0, plus the values its regex groups captured (e.g. ``item``)."""
     rule: Rule
     vars: dict
 
@@ -55,6 +60,7 @@ class RuleHit:
         return re.compile(re.sub(r"\{(\w+)\}", fill, template))
 
     def matches(self, outcome: str) -> bool:
+        """True if an observed outcome key is what the rule predicted."""
         event, success, hands, target = outcome.split(_SEP)
         e = self.rule.expect
         held = hands[len("hands:"):] if hands.startswith("hands:") else hands
@@ -64,6 +70,7 @@ class RuleHit:
 
 
 class Reference:
+    """The rule set loaded from ``configs/reference_rules.yaml``."""
     def __init__(self, path: Path | str = RULES_YAML):
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
         self.rules = [Rule(r["id"], tuple(r["when"]["intent"]), re.compile(r["when"]["held"]),
@@ -74,6 +81,7 @@ class Reference:
         self.by_id = {r.id: r for r in self.rules}
 
     def lookup(self, ctx0: str) -> RuleHit | None:
+        """First rule (in file order) whose intent kind, held item and target match ``ctx0``; None if none."""
         kind, hands, target = ctx0.split(_SEP)
         held = hands[len("hands:"):] if hands.startswith("hands:") else hands
         for r in self.rules:
@@ -99,6 +107,7 @@ _DEFAULT: Reference | None = None
 
 
 def default_reference() -> Reference:
+    """Shared ``Reference`` loaded once from the default rules file."""
     global _DEFAULT
     if _DEFAULT is None:
         _DEFAULT = Reference()
@@ -119,6 +128,7 @@ def stored_transitions(run_dir: Path) -> list[dict]:
 
 
 def coverage(runs_root: Path, ref: Reference | None = None) -> dict:
+    """Rule coverage and match rate over every run dir under ``runs_root`` (no LLM, no env)."""
     ref = ref or Reference()
     n = covered = matched = 0
     per_rule, mism = Counter(), Counter()

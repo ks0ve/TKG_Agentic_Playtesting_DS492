@@ -1,5 +1,7 @@
 """No-LLM novelty policy driven by the TKG, and the standalone ``cheap`` agent (RQ1 reference).
 
+Paper: ``CheapPolicy`` / ``CheapAgent`` is the "Exploration Agent (no LLM)"; the CLI alias is ``explorer``.
+
 Candidates from the visible state: interact(x,y) for every reachable non-floor tile, wait(3), and
 goto to 3 random reachable floor tiles. Each scores 1 / (1 + tkg.count(ctx0)), where ctx0 is the
 abstract situation the candidate would produce (memory.abstraction.predicted_ctx0); the highest
@@ -25,10 +27,13 @@ from .agents import Decision
 
 
 class CheapPolicy:
+    """The Exploration Agent's action choice: prefer candidates whose situation the TKG has seen least.
+    ``rng`` is the agent's private RNG; ``epsilon`` the random-choice rate; ``n_goto`` goto candidates."""
     def __init__(self, rng: random.Random, epsilon: float = 0.2, n_goto: int = 3):
         self.rng, self.epsilon, self.n_goto = rng, epsilon, n_goto
 
     def candidates(self, state: dict) -> list[Intent]:
+        """Every reachable interact, wait(3), and goto to ``n_goto`` random reachable floor tiles."""
         out = [parse_intent(i) for i in valid_intents(state) if i.startswith("interact(")]
         out.append(parse_intent("wait(3)"))
         me = tuple(state["agent"]["pos"])
@@ -37,7 +42,10 @@ class CheapPolicy:
         return out
 
     def choose(self, state: dict, tkg: TKG) -> Intent:
+        """-> the chosen intent (novelty score, or a uniform random candidate with prob. epsilon)."""
         cands = self.candidates(state)
+        # epsilon-random: with probability epsilon (0.2) take a uniform random candidate, ignoring
+        # novelty; otherwise the least-seen situation wins, ties broken by the same seeded RNG
         if self.rng.random() < self.epsilon:
             return self.rng.choice(cands)
         scores = [1.0 / (1 + tkg.count(predicted_ctx0(c, state))) for c in cands]
@@ -76,6 +84,7 @@ class CheapAgent:
         self._actor = "cheap"            # who chose the decision being executed
 
     def act(self, obs_text: str, state: dict | None = None) -> Decision:
+        """One decision = one intent chosen by ``CheapPolicy``."""
         self._actor = "cheap"
         return Decision(intents=[self.policy.choose(state, self.tkg)])
 
@@ -91,6 +100,8 @@ class CheapAgent:
         return None, None
 
     def on_transition(self, r, prev_state, new_state, info) -> dict:
+        """Runner hook after each executed intent: memory check, reference verdict, then add to the TKG.
+        -> extra fields for the transitions.jsonl row."""
         ek = f"{info['run']}#ep{info['episode']}"
         t = build_transition(r, info, self.tkg.prev_outcome(ek), self._actor)
         t["deviation"], assessed = self.assess(t)   # memory check first (before the reference counts)
@@ -105,6 +116,7 @@ class CheapAgent:
                 "reference_rule_id": t["reference_rule_id"], "reference_verdict": t["reference_verdict"]}
 
     def summary_fields(self) -> dict:
+        """TKG size and game-manual match counts for summary.json."""
         n = sum(self.ref_counts.values())
         covered = self.ref_counts["match"] + self.ref_counts["mismatch"]
         return {"tkg_nodes": self.tkg.n_nodes, "tkg_edges": len(self.tkg.edges),
@@ -117,4 +129,5 @@ class CheapAgent:
                                       for (r, c, o), k in self.mismatch_kinds.most_common(20)]}
 
     def write_artifacts(self, run_dir):
+        """Write tkg.json into the run dir."""
         self.tkg.export_json(run_dir / "tkg.json")

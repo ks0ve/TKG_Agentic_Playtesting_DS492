@@ -65,6 +65,7 @@ def latest_pilot_dirs(pilot_root: Path | str = PILOT_ROOT) -> list[Path]:
 
 
 def finished_grid_dirs(grid_yaml: Path | str) -> list[Path]:
+    """Run dirs of a grid whose status is 'done'."""
     from . import grid
     g = grid.load_grid(grid_yaml)
     return [c.run_dir for c in grid.combos(g) if grid.status(c) == "done"]
@@ -73,6 +74,8 @@ def finished_grid_dirs(grid_yaml: Path | str) -> list[Path]:
 def build(run_dirs: list[Path | str], out: Path | str, grid_yaml: Path | str | None = DEFAULT_GRID,
           latest_pilots: bool = False, grid_runs: bool = False,
           pilot_root: Path | str | None = None) -> Path:
+    """Write a zip with the given run dirs' logs, fresh pilot checks, the ledger, the spend report,
+    git state and the grid dry run; -> the zip path."""
     from . import grid, pilot_check, spend
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +117,7 @@ def build(run_dirs: list[Path | str], out: Path | str, grid_yaml: Path | str | N
 
 
 def main(argv=None):
+    """CLI for ``build``."""
     ap = argparse.ArgumentParser(description="Bundle run dirs for analysis")
     ap.add_argument("run_dirs", nargs="*")
     ap.add_argument("-o", "--out", required=True)

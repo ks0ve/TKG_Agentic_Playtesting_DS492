@@ -29,6 +29,7 @@ MAX_INTENT_FAILURE_RATE = 0.30
 
 
 def longest_run(seq) -> int:
+    """Length of the longest run of identical consecutive elements."""
     best = streak = 1 if seq else 0
     for a, b in zip(seq, seq[1:]):
         streak = streak + 1 if a == b else 1
@@ -47,6 +48,7 @@ def intent_sequence(rows) -> list[str]:
 
 
 def check(run_dir: Path) -> tuple[bool, list[str]]:
+    """Pilot gate for one run dir; -> (passed, list of check lines)."""
     run_dir = Path(run_dir)
     summary = json.loads((run_dir / "summary.json").read_text())
     rows = [json.loads(line) for line in (run_dir / "steps.jsonl").read_text().splitlines()]
@@ -118,6 +120,7 @@ def check(run_dir: Path) -> tuple[bool, list[str]]:
 
 
 def main(argv=None):
+    """CLI: check each run dir given; exit code 1 if any fails."""
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         print(__doc__)

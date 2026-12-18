@@ -1,5 +1,9 @@
 """TKG arm: cheap policy by default, the LLM only when memory says something deviated.
 
+Paper: the "TKG Agent" (``--agent tkg``, trigger tkg1). The same class with ``--trigger every_n
+--trigger-n 1 --max-consecutive-llm 0`` is the "Always-on Hybrid". The cheap policy is the paper's
+Exploration Agent (cheap_policy.py).
+
 Phase 1 (the first ``warmup_steps`` env steps): the cheap policy acts and fills the TKG; no memory
 check, no LLM. With ``warmup_steps=0`` there is no phase 1: memory starts empty, building and testing
 interleave from step 1, and a novel situation escalates on first sight. Phase 2, after every executed intent: memory check (``memory.trigger``) against the
@@ -85,6 +89,9 @@ def path_block(path: list[dict]) -> str:
 
 
 class TKGAgent(CheapAgent):
+    """The TKG Agent: the Exploration Agent acts; after a memory-check fire the next decision(s) go
+    to a ReAct LLM turn with a MEMORY block. ``llm`` is an ``llm.py`` backend, ``trigger`` a
+    ``memory.trigger.Trigger`` (default tkg1)."""
     name = "tkg"
     action_space = "intent"
 
@@ -111,10 +118,13 @@ class TKGAgent(CheapAgent):
 
     @property
     def in_repro(self) -> bool:
+        """True while a reproduction attempt is running."""
         return self.react.repro_report is not None
 
     # -- memory check (called by on_transition before the transition is added) ---------
     def assess(self, t: dict):
+        """Memory check on transition ``t`` (before it is added). On a fire, arms the LLM for
+        ``investigate_k`` decisions. -> (deviation dict | None, expectation id | None)."""
         if self.env_steps < self.warmup_steps:      # phase 1: fill the TKG only
             return None, None
         # the expectation in lookup order (observed ctx1 -> ctx0 -> reference -> unseen): ASSESSED_AGAINST
@@ -141,6 +151,7 @@ class TKGAgent(CheapAgent):
 
     # -- acting -------------------------------------------------------------------------
     def act(self, obs_text: str, state: dict | None = None) -> Decision:
+        """Pick the next decision: the LLM during reproduction or investigation, else the Exploration Agent."""
         if self.in_repro:
             reason, block = "repro", self.repro_block
         elif self.investigate_left > 0 and 0 < self.max_consecutive_llm <= self.consecutive_llm:
@@ -152,6 +163,7 @@ class TKGAgent(CheapAgent):
             self._decision_reason = "cap_release"
             return d
         elif self.investigate_left > 0:
+            # investigation: the LLM decides this turn; a re-fire during it resets investigate_left to k
             reason, block = self.pending_reason or "investigate", self.memory
             self.pending_reason = None
             self.investigate_left -= 1
@@ -171,6 +183,7 @@ class TKGAgent(CheapAgent):
         rec = d.llm_call
         rec["trigger_reason"] = reason
         rec["resumed"] = False
+        # "Action: resume" hands control back at once: this decision is the Exploration Agent's
         if reason != "repro" and _RESUME.search(rec["response"] or ""):
             rec.update(resumed=True, parse_error=None, parse_note="resume: control back to the cheap policy")
             self.react.remind_format = False
@@ -184,10 +197,12 @@ class TKGAgent(CheapAgent):
         return d
 
     def on_transition(self, r, prev_state, new_state, info) -> dict:
+        """Runner hook: CheapAgent's TKG update plus the trigger_reason of the decision."""
         out = super().on_transition(r, prev_state, new_state, info)
         return {**out, "trigger_reason": self._decision_reason}
 
     def observe(self, executed, summary, results=None):
+        """Add the executed decision to the LLM history (Exploration Agent turns marked [auto-explorer])."""
         if self._actor == "llm":
             self.react.observe(executed, summary, results)
         else:
@@ -198,6 +213,7 @@ class TKGAgent(CheapAgent):
         self.react.on_episode_reset()
 
     def on_repro_start(self, report: str, steps: int):
+        """Reproduction hook: end any investigation and prepare the recorded-path block."""
         last = self.last_transition
         path = self.tkg.episode_path(last["episode_key"], upto=last["id"]) if last else []
         self.repro_block = path_block(path) if self.repro_path else None
@@ -214,6 +230,7 @@ class TKGAgent(CheapAgent):
         self.react.on_repro_end()
 
     def summary_fields(self) -> dict:
+        """TKG-agent fields for summary.json (escalations, trigger fire rate, ...)."""
         return {**super().summary_fields(),
                 "warmup_steps": self.warmup_steps, "trigger": self.trigger.name,
                 "investigate_k": self.investigate_k, "repro_path": self.repro_path,

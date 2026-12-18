@@ -32,6 +32,7 @@ DEFAULT_MODELS = {  # kept for the CLI help text; the profiles are authoritative
 
 @dataclass
 class LLMResponse:
+    """One model reply with its token counts and latency (same schema for every backend)."""
     text: str
     input_tokens: int
     output_tokens: int
@@ -51,6 +52,7 @@ def estimate_tokens(text: str) -> int:
 # Model registry
 @dataclass
 class ModelProfile:
+    """One entry of ``configs/models.yaml``: backend, model id, limits and prices."""
     name: str
     backend: str
     model: str
@@ -68,14 +70,17 @@ class ModelProfile:
 
     @property
     def is_paid(self) -> bool:
+        """True if either price is above 0 (then ``--allow-paid`` is required)."""
         return bool((self.price_in_per_mtok or 0) > 0 or (self.price_out_per_mtok or 0) > 0)
 
     def usd(self, input_tokens: int, output_tokens: int) -> float | None:
+        """USD for a token count at this profile's prices (None if a price is unknown)."""
         if self.price_in_per_mtok is None or self.price_out_per_mtok is None:
             return None
         return (input_tokens * self.price_in_per_mtok + output_tokens * self.price_out_per_mtok) / 1e6
 
     def to_dict(self) -> dict:
+        """-> the profile as a dict (logged as ``model_profile`` in config.json)."""
         return asdict(self)
 
 
@@ -153,6 +158,8 @@ RETRY_DELAYS_S = (5, 10, 20, 40, 60, 60)
 
 
 def call_with_retries(fn, transient: tuple, give_up_msg: str, label: str, delays=RETRY_DELAYS_S):
+    """Call ``fn``, retrying the ``transient`` errors after each delay in ``delays``; raise
+    LLMSetupError(give_up_msg) when they are used up."""
     for attempt in range(len(delays) + 1):
         try:
             return fn()
@@ -201,6 +208,7 @@ class AnthropicLLM:
         self.context_limit = int(0.9 * context_window) if context_window else None
 
     def request_kwargs(self, system: str, user: str) -> dict:
+        """Keyword arguments for ``messages.create`` (temperature and other options go in ``extra_body``)."""
         extra = dict(self.options.get("extra_body") or {})
         if self.options.get("send_temperature", True):
             extra["temperature"] = self.temperature
@@ -219,6 +227,7 @@ class AnthropicLLM:
         return isinstance(exc, anthropic.APIStatusError) and (status == 429 or (status or 0) >= 500)
 
     def complete(self, system: str, user: str) -> LLMResponse:
+        """One paid API call, with the prompt-size guard and the retry / stop policy."""
         import anthropic
 
         limit = self.options.get("max_prompt_tokens")
@@ -257,6 +266,7 @@ class AnthropicLLM:
 
 
 class OllamaLLM:
+    """Local Ollama backend (the free default)."""
     backend = "ollama"
     RETRY_DELAYS_S = RETRY_DELAYS_S
 
@@ -279,6 +289,7 @@ class OllamaLLM:
         self.check_ready()
 
     def check_ready(self):
+        """Raise LLMSetupError (naming the command to run) if the server or model is missing."""
         try:
             listing = self.client.list()
         except ConnectionError as exc:
@@ -293,6 +304,7 @@ class OllamaLLM:
                 f"Download it with:\n\n    ollama pull {self.model}\n")
 
     def complete(self, system: str, user: str) -> LLMResponse:
+        """One ``ollama.chat`` call, retried on transport errors."""
         import httpx
 
         def chat():
@@ -363,6 +375,7 @@ class OpenAICompatLLM:
         self.check_ready()
 
     def check_ready(self):
+        """Raise LLMSetupError if the server is unreachable or does not serve the model."""
         httpx = self._httpx
         try:
             r = self.client.get("/v1/models", timeout=10)
@@ -387,6 +400,7 @@ class OpenAICompatLLM:
                 "Set `model:` in the profile to one of these ids.")
 
     def request_body(self, system: str, user: str) -> dict:
+        """JSON body for ``/v1/chat/completions``."""
         body = {"model": self.model,
                 "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": user}],
@@ -397,6 +411,7 @@ class OpenAICompatLLM:
         return body
 
     def complete(self, system: str, user: str) -> LLMResponse:
+        """One chat-completions call, retried on transport errors and 429 / 5xx."""
         body = self.request_body(system, user)
 
         def post():
@@ -435,9 +450,11 @@ class MockLLM:
         self._i = 0
 
     def reply(self) -> str:
+        """A seeded random well-formed reply with a raw action."""
         return f"Thought: mock exploring.\nAction: {self.rng.randrange(5)}"
 
     def complete(self, system: str, user: str) -> LLMResponse:
+        """Return the next scripted reply (if a script was given) or a random one; no network."""
         self.calls.append((system, user))
         if self.script:
             text = self.script[self._i % len(self.script)]
@@ -453,6 +470,7 @@ class MockIntentLLM(MockLLM):
     INTENTS = ("right", "down", "left", "up", "wait", "wait(3)")
 
     def reply(self) -> str:
+        """A seeded random well-formed reply with one intent."""
         r = self.rng.random()
         if r < 0.4:
             intent = f"interact({self.rng.randrange(6)},{self.rng.randrange(6)})"
@@ -464,6 +482,7 @@ class MockIntentLLM(MockLLM):
 
 
 def make_llm_from_profile(profile: ModelProfile, seed: int, intent_mock: bool = False):
+    """Instantiate the backend named by ``profile.backend``."""
     b = profile.backend
     if b == "ollama":
         return OllamaLLM(profile.model, profile.temperature, profile.context_window, seed,
@@ -492,5 +511,6 @@ def make_llm(backend: str, model: str | None, temperature: float, seed: int,
 
 
 def fail(msg: str):  # pragma: no cover - CLI helper
+    """Print an error and exit with code 2 (CLI helper)."""
     print(f"\nERROR: {msg}", file=sys.stderr)
     sys.exit(2)

@@ -73,6 +73,7 @@ item name also works when it is unique on the map, e.g. interact(sink)
 
 
 def action_spec(actions_per_call: int, action_space: str = "primitive") -> str:
+    """The ``Action:`` format string for the given action space and actions per call."""
     if action_space == "intent":
         if actions_per_call <= 1:
             return "one intent, e.g. interact(0,3) | goto(2,1) | wait(3) | left"
@@ -84,6 +85,7 @@ def action_spec(actions_per_call: int, action_space: str = "primitive") -> str:
 
 
 def action_instruction(actions_per_call: int, action_space: str = "primitive") -> str:
+    """The sentence telling the model how many actions / intents it may give."""
     if actions_per_call <= 1:
         return "Give one action."
     unit = "intents" if action_space == "intent" else "actions"
@@ -92,6 +94,7 @@ def action_instruction(actions_per_call: int, action_space: str = "primitive") -
 
 
 def system_prompt(actions_per_call: int = 1, action_space: str = "primitive") -> str:
+    """The ReAct system prompt for the given action space."""
     section = INTENT_ACTIONS_SECTION if action_space == "intent" else PRIMITIVE_ACTIONS_SECTION
     return SYSTEM_PROMPT.format(action_spec=action_spec(actions_per_call, action_space),
                                 actions_section=section)
@@ -100,6 +103,7 @@ def system_prompt(actions_per_call: int = 1, action_space: str = "primitive") ->
 def turn_prompt(history_text: str, observation: str, episode: int,
                 actions_per_call: int = 1, remind_format: bool = False,
                 action_space: str = "primitive", task_block: str | None = None) -> str:
+    """One user message: history, current observation, optional format reminder and task block."""
     reminder = ""
     if remind_format:
         reminder = "\n" + FORMAT_REMINDER.format(
